@@ -12,3 +12,6 @@ dist/
 *.log
 .idea/
 .vscode/
+.vercel
+.env*
+!.env.example
