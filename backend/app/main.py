@@ -7,23 +7,15 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from app.config import get_cors_origins
 from app.database import Base, engine
 from app.routers import sessions
 
 logger = logging.getLogger("uvicorn.error")
 
 
-def _cors_hdrs(origin: str | None) -> dict[str, str]:
-    allow = origin or "*"
-    return {
-        "access-control-allow-origin": allow,
-        "access-control-allow-methods": "*",
-        "access-control-allow-headers": "*",
-    }
-
-
-class UnhandledErrorCORSMiddleware(BaseHTTPMiddleware):
-    """500s from unhandled exceptions skip normal CORS — browsers show 'Load failed'. Add CORS here."""
+class UnhandledErrorMiddleware(BaseHTTPMiddleware):
+    """Return JSON for unhandled errors so the UI can show a readable message."""
 
     async def dispatch(self, request: Request, call_next):
         try:
@@ -32,10 +24,7 @@ class UnhandledErrorCORSMiddleware(BaseHTTPMiddleware):
             logger.exception("Unhandled API error")
             return JSONResponse(
                 status_code=500,
-                content={
-                    "detail": "Server error — verify DATABASE_URL and OPENAI_API_KEY on Render, then check logs.",
-                },
-                headers=_cors_hdrs(request.headers.get("origin")),
+                content={"detail": "Server error. Check the function logs for details."},
             )
 
 
@@ -47,19 +36,21 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="PrepAI API", version="1.0.0", lifespan=lifespan)
 
+# Same-origin in production (Vercel serves the UI and /api together); CORS is only
+# needed when the UI is served from somewhere else, e.g. a local build on another port.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
+    allow_origins=get_cors_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-app.add_middleware(UnhandledErrorCORSMiddleware)
+app.add_middleware(UnhandledErrorMiddleware)
 
 app.include_router(sessions.router)
 
 
 @app.get("/health")
+@app.get("/api/health")
 def health():
     return {"status": "ok"}

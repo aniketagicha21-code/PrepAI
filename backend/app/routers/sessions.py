@@ -24,6 +24,10 @@ from app.services.transcription import transcribe_audio_bytes
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
+# Vercel rejects request bodies over 4.5 MB before they reach the function; the
+# client caps recordings well below this. This guards local/other hosts too.
+MAX_AUDIO_BYTES = 4_400_000
+
 
 def _persist_scored_answer(qrow: QuestionAnswer, transcript: str, db: Session) -> SubmitAnswerResponse:
     transcript = transcript.strip()
@@ -110,6 +114,8 @@ async def submit_answer(
     raw = await audio.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Empty audio file")
+    if len(raw) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="Recording is too large. Please keep answers under 5 minutes.")
 
     filename = audio.filename or "recording.webm"
     transcript = transcribe_audio_bytes(raw, filename)
