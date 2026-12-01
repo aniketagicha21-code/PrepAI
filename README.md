@@ -42,7 +42,7 @@ npm install
 cp .env.example .env.local
 ```
 
-Leave `VITE_API_URL` empty for local dev (Vite proxies `/api` to port 8000).
+The frontend calls relative `/api` paths; in local dev Vite proxies them to port 8000.
 
 ```bash
 npm run dev
@@ -56,52 +56,32 @@ Open [http://localhost:5173](http://localhost:5173). Allow microphone access whe
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `DATABASE_URL` | Yes | SQLAlchemy URL, e.g. `postgresql://user:pass@host:5432/dbname`. Render’s `postgres://` URLs are normalized automatically. |
+| `DATABASE_URL` | Yes | SQLAlchemy URL, e.g. `postgresql://user:pass@host:5432/dbname`. In production this is Neon's **pooled** URL, set by the Neon integration. `postgres://` URLs are normalized automatically. |
 | `OPENAI_API_KEY` | Yes | OpenAI secret key. |
 | `OPENAI_MODEL` | No | Chat model for questions + scoring (default `gpt-4o`). |
 | `WHISPER_MODEL` | No | Default `whisper-1`. |
-| `CORS_ORIGINS` | No | Comma-separated allowed browser origins (**no trailing slashes**). Example: `http://localhost:5173,https://prep-ai-sepia-iota.vercel.app` |
+| `CORS_ORIGINS` | No | Only needed if the UI is served from a different origin than the API (not the case on Vercel). Default `http://localhost:5173`. |
 
-### Frontend (Vercel / `frontend/.env.local`)
+The frontend needs no environment variables.
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `VITE_API_URL` | For production | Render API origin **without** trailing slash, e.g. `https://prepai-iru2.onrender.com`. Empty = dev proxy. Repo includes `frontend/.env.production` for builds. |
+## Deploy — Vercel + Neon
 
-## Deploy
+The whole app is **one Vercel project** (`prep-ai`) on one domain:
 
-### Backend — Render (Docker)
+- **Frontend:** `frontend/` is built with Vite and served as static files.
+- **Backend:** `api/index.py` exposes the FastAPI app as a **Vercel Python Function**. `vercel.json` rewrites `/api/*` (and `/health`) to it, so the browser calls the API on the same origin: no CORS and no separate API URL.
+- **Database:** **Neon** serverless Postgres, connected to the project through the Vercel Neon integration. It sets `DATABASE_URL` (pooled, used by the app) and `DATABASE_URL_UNPOOLED` (direct, for migrations and `pg_dump`/`pg_restore`). On Vercel the app uses SQLAlchemy's `NullPool` and relies on Neon's PgBouncer for pooling, since function instances are short-lived.
 
-1. Create a **PostgreSQL** instance; copy its **Internal Database URL**.
-2. **Web Service** → Docker; **Dockerfile Path** `Dockerfile`; **Context** `.` (repo root).
-3. In **Environment**, set at least:
-   - `DATABASE_URL`
-   - `OPENAI_API_KEY`
-   - `CORS_ORIGINS` — must include your Vercel origin exactly, e.g. `http://localhost:5173,https://prep-ai-sepia-iota.vercel.app` (comma-separated, **no trailing slash** on URLs).
+Setup:
 
-Optional: deploy from the included `render.yaml` Blueprint.
+1. Import the repo into Vercel with **Root Directory** = repository root (settings come from `vercel.json`).
+2. Add the **Neon** integration (Storage → Neon) to the project, for Production and Preview.
+3. Set `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`, `WHISPER_MODEL`) for Production and Preview.
+4. Deploy. Tables are created on first start if missing. Check `https://<your-domain>/api/health`.
 
-### Frontend — Vercel
+**Audio uploads:** Vercel limits function request bodies to 4.5 MB. The recorder uses 32 kbps Opus and stops automatically after 5 minutes (~1.2 MB), and the API rejects anything over 4.4 MB with a clear message. Whisper accepts the browser's webm/mp4 directly, so no ffmpeg is needed.
 
-1. Import the repo; set **Root Directory** to `frontend`.
-2. Framework preset: **Vite**.
-3. Set `VITE_API_URL` = `https://prepai-iru2.onrender.com` (no trailing slash), or rely on committed `frontend/.env.production`.
-4. Redeploy after env changes so the client bundle picks up the API URL.
-
-## Push to GitHub (`github.com/aniketagicha21-codex/PrepAI`)
-
-After you create an empty repo named **PrepAI** under that account:
-
-```bash
-cd /path/to/PrepAI
-git add .
-git commit -m "Initial PrepAI: FastAPI, React, PostgreSQL, OpenAI"
-git branch -M main
-git remote add origin https://github.com/aniketagicha21-codex/PrepAI.git
-git push -u origin main
-```
-
-If `origin` already exists, use `git remote set-url origin https://github.com/aniketagicha21-codex/PrepAI.git` then push.
+The `Dockerfile` and `render.yaml` from the earlier Render deployment are kept for reference but are no longer used.
 
 ## API overview
 
