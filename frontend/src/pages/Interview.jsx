@@ -10,6 +10,12 @@ function pickMimeType() {
   return candidates.find((t) => MediaRecorder.isTypeSupported(t)) || "";
 }
 
+// Keep uploads well under Vercel's 4.5 MB request limit: 32 kbps Opus is ~240 KB/min,
+// and recordings stop automatically after 5 minutes (~1.2 MB).
+const AUDIO_BITS_PER_SECOND = 32_000;
+const MAX_RECORDING_MS = 5 * 60 * 1000;
+const MAX_UPLOAD_BYTES = 4_400_000;
+
 export default function Interview() {
   const { sessionId } = useParams();
   const location = useLocation();
@@ -37,6 +43,8 @@ export default function Interview() {
   const chunksRef = useRef([]);
   const streamRef = useRef(null);
   const phaseTimerRef = useRef(null);
+  const maxTimerRef = useRef(null);
+  const stopRecordingRef = useRef(null);
 
   const hydrate = useCallback(async () => {
     try {
@@ -59,6 +67,7 @@ export default function Interview() {
   useEffect(() => {
     return () => {
       if (phaseTimerRef.current) clearTimeout(phaseTimerRef.current);
+      if (maxTimerRef.current) clearTimeout(maxTimerRef.current);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
         mediaRecorderRef.current.stop();
       }
@@ -90,13 +99,16 @@ export default function Interview() {
       streamRef.current = stream;
       chunksRef.current = [];
       const mime = pickMimeType();
-      const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      const opts = { audioBitsPerSecond: AUDIO_BITS_PER_SECOND };
+      if (mime) opts.mimeType = mime;
+      const mr = new MediaRecorder(stream, opts);
       mediaRecorderRef.current = mr;
       mr.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       mr.start();
       setRecording(true);
+      maxTimerRef.current = setTimeout(() => stopRecordingRef.current?.(), MAX_RECORDING_MS);
     } catch (e) {
       setError(e.message || "Microphone access denied or unavailable.");
     }
@@ -105,6 +117,8 @@ export default function Interview() {
   async function stopRecording() {
     const mr = mediaRecorderRef.current;
     if (!mr || mr.state === "inactive") return;
+    if (maxTimerRef.current) clearTimeout(maxTimerRef.current);
+    maxTimerRef.current = null;
     setBusy(true);
     setBusyLabel("Transcribing…");
     setError(null);
@@ -127,6 +141,14 @@ export default function Interview() {
     const ext = blob.type.includes("mp4") ? "m4a" : "webm";
     const filename = `answer.${ext}`;
 
+    if (blob.size > MAX_UPLOAD_BYTES) {
+      if (phaseTimerRef.current) clearTimeout(phaseTimerRef.current);
+      setBusy(false);
+      setBusyLabel(null);
+      setError("That recording is too large to upload. Please record a shorter answer or type it instead.");
+      return;
+    }
+
     try {
       const res = await submitAnswer(sessionId, index, blob, filename);
       setLastTranscript(res.transcript);
@@ -139,6 +161,8 @@ export default function Interview() {
       setBusyLabel(null);
     }
   }
+
+  stopRecordingRef.current = stopRecording;
 
   async function submitTyped() {
     const t = typedText.trim();
